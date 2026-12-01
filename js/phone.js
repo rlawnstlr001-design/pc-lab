@@ -1,7 +1,8 @@
-// 가짜 폰: 잠금 화면 · 홈 · 메신저 · 사진 · 메모 · 전화 · 안쪽 잠금 · 수사 노트 (메일·은행·캘린더·위치 기록은 apps2.js)
-import { esc, bar, avatar, photo, fmtDay, fmtTime, fmtClock, fmtLockDate, fmtShortDay, sameDay, fmtDur, toast, go } from './ui.js?v=202611270055';
-import { progress, checkCode, loadSecretDev, rpc, track, startPlay } from './store.js?v=202611270055';
-import { APP_META2, notiText, pinLine, mailList, mailView, bank, calendar, maps } from './apps2.js?v=202611270055';
+// 가짜 폰: 잠금 화면 · 홈 · 메신저 · 사진 · 메모 · 전화 · 안쪽 잠금 · 수사 노트 (메일·은행·캘린더·위치 기록은 apps2.js, 인터넷·음성 녹음·SNS는 apps3.js)
+import { esc, bar, avatar, photo, fmtDay, fmtTime, fmtClock, fmtLockDate, fmtShortDay, sameDay, fmtDur, toast, go } from './ui.js?v=202612010829';
+import { progress, checkCode, loadSecretDev, rpc, track, startPlay } from './store.js?v=202612010829';
+import { APP_META2, notiText, pinLine, mailList, mailView, bank, calendar, maps } from './apps2.js?v=202612010829';
+import { APP_META3, notiText as notiText3, pinLine as pinLine3, photoInfo, snsBack, snsPhotoRows, browser, recorder, sns } from './apps3.js?v=202612010829';
 
 const APP_META = {
   messenger: { name: '메신저', icon: '✉', bg: '#0f7b6c', path: 'm' },
@@ -9,6 +10,7 @@ const APP_META = {
   notes: { name: '메모', icon: '✎', bg: '#d1a20f', path: 'n' },
   calls: { name: '전화', icon: '☏', bg: '#3e64c9', path: 'c' },
   ...APP_META2,
+  ...APP_META3,
 };
 
 // ── 볼 수 있는가 ───────────────────────────────
@@ -35,7 +37,7 @@ function keypad(len, entered) {
 
 function lockScreen(c, s) {
   const notis = (c.lock.notifications || []).map((id) => c.byId.get(id)).filter(Boolean).map((it) => {
-    const n2 = notiText(c, it);
+    const n2 = notiText(c, it) || notiText3(c, it);
     if (n2) return `<div class="noti"><b><span>${APP_META[it.app].name} · ${esc(n2[0])}</span><span>${fmtShortDay(it.at)} ${fmtClock(it.at)}</span></b>${esc(n2[1])}</div>`;
     const who = it.app === 'messenger' ? (c.threads.find((t) => t.id === it.thread)?.title || '') : contactName(c, it.with);
     const what = it.app === 'messenger' ? preview(it) : it.app === 'calls' ? (it.dir === 'missed' ? '부재중 전화' : '통화') : it.title || '';
@@ -158,12 +160,16 @@ function photoView(c, s, lv, id) {
   const it = c.byId.get(id);
   if (!it || !canSee(c, s, it)) return bar('사진', `#/lv/${lv}/g`) + '<p class="pad muted">볼 수 없는 사진이에요.</p>';
   markOpened(c.slug, [id]);
-  const back = it.app === 'mail' ? `#/lv/${lv}/e/${it.id}` : it.app === 'messenger' ? `#/lv/${lv}/m/${it.thread}` : `#/lv/${lv}/g${it.album === 'hidden' ? '/hidden' : ''}`;
+  const back = it.app === 'mail' ? `#/lv/${lv}/e/${it.id}` : it.app === 'sns' ? snsBack(lv, it) : it.app === 'messenger' ? `#/lv/${lv}/m/${it.thread}` : `#/lv/${lv}/g${it.album === 'hidden' ? '/hidden' : ''}`;
   const pinned = s.saved.includes(id);
+  // SNS 사진은 올린 때·위치 태그를 보여 준다. 「정보」가 있는 사진은 찍은 때·장소를 「정보」 안에 두고 여기엔 저장한 때만
+  const rows = it.app === 'sns' ? snsPhotoRows(c, it)
+    : it.info ? `<div><span>저장한 때</span>${fmtDay(it.at)} ${fmtTime(it.at)}</div>`
+    : `<div><span>찍은 때</span>${fmtDay(it.at)} ${fmtTime(it.at)}</div><div><span>장소</span>${esc(it.place || '정보 없음')}</div>`;
   return bar('', back, `<button data-pin="${esc(id)}" style="font-size:14px">${pinned ? '📌 저장됨' : '📌 저장'}</button>`) +
     `<div class="photo-view">${photo(it.img, it.alt, 'img', base(c))}
-      <div class="photo-meta"><div><span>찍은 때</span>${fmtDay(it.at)} ${fmtTime(it.at)}</div><div><span>장소</span>${esc(it.place || '정보 없음')}</div>
-      ${it.app === 'messenger' ? `<div><span>받은 곳</span>메신저 · ${esc(c.threads.find((t) => t.id === it.thread)?.title || '')}</div>` : ''}</div></div>`;
+      <div class="photo-meta">${rows}
+      ${it.app === 'messenger' ? `<div><span>받은 곳</span>메신저 · ${esc(c.threads.find((t) => t.id === it.thread)?.title || '')}</div>` : ''}${photoInfo(it)}</div></div>`;
 }
 
 // ── 메모 ─────────────────────────────────────
@@ -214,7 +220,7 @@ function pins(c, s, lv) {
     if (it.app === 'messenger') return `<b>${it.from === c.owner ? '나' : esc(c.person.get(it.from)?.short || '')}</b> · ${esc(preview(it))}`;
     if (it.app === 'gallery') return `<b>사진</b> · ${esc(it.alt)}`;
     if (it.app === 'notes') return `<b>메모</b> · ${esc(it.title)}`;
-    const l2 = pinLine(c, it); if (l2) return l2;
+    const l2 = pinLine(c, it) || pinLine3(c, it); if (l2) return l2;
     if (it.app === 'calls') return `<b>전화</b> · ${esc(contactName(c, it.with))} ${it.dir === 'missed' ? '부재중' : fmtDur(it.dur_sec)}`;
     return '';
   };
@@ -224,7 +230,7 @@ function pins(c, s, lv) {
 }
 
 // ── 진입점 ─────────────────────────────────
-const H = { canSee, markOpened, base };
+const H = { canSee, markOpened, base, codeSheet };   // codeSheet: 잠긴 녹음(3장)도 메모처럼 비밀번호 화면을 띄운다
 export function renderPhone(c, lv, view, arg) {
   const s = progress.caseState(c.slug);
   if (!s.startedAt) { progress.update(c.slug, (x) => { x.startedAt = Date.now(); }); startPlay(c.slug); track(c.slug, 'open_phone'); }
@@ -246,6 +252,9 @@ export function renderPhone(c, lv, view, arg) {
     case 'b': return bank(c, s, lv, H);
     case 'k': return calendar(c, s, lv, H);
     case 'l': return maps(c, s, lv, arg, H);
+    case 'w': return browser(c, s, lv, arg, H);
+    case 'v': return recorder(c, s, lv, arg, H);
+    case 's': return sns(c, s, lv, arg, H);
     default: return home(c, lv);
   }
 }
